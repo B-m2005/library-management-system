@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { API_URL, getCoverTheme } from '../config.js';
+import axios from 'axios';
+import { getCoverTheme } from '../config.js';
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 /**
  * Displays full details for a single book fetched from GET /books/:id.
@@ -16,44 +19,36 @@ export default function BookDetail() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    setIsNotFound(false);
+    setImgFailed(false);
 
-    async function loadBook() {
-      setLoading(true);
-      setError(null);
-      setIsNotFound(false);
-      setImgFailed(false);
-
-      try {
-        const response = await fetch(`${API_URL}/books/${id}`, {
-          signal: controller.signal,
-        });
-
-        if (response.status === 404) {
-          setIsNotFound(true);
-          throw new Error('This book could not be found in the catalog.');
-        }
-
-        if (!response.ok) {
-          throw new Error(`Request failed with status ${response.status}`);
-        }
-
-        const data = await response.json();
-        setBook(data);
-        document.title = `${data.title} | Athenaeum`;
-      } catch (err) {
-        if (err.name === 'AbortError') {
+    axios
+      .get(`${API_URL}/books/${id}`, { signal: controller.signal })
+      .then((res) => {
+        setBook(res.data);
+        document.title = `${res.data.title} | Athenaeum`;
+      })
+      .catch((err) => {
+        if (axios.isCancel(err) || err.name === 'AbortError' || err.name === 'CanceledError') {
           return;
         }
-        setError(err.message || 'Unable to load book details.');
+        if (err.response?.status === 404) {
+          setIsNotFound(true);
+          setError('This book could not be found in the catalog.');
+        } else {
+          setError(
+            err.response?.data?.message || err.message || 'Unable to load book details.',
+          );
+        }
         document.title = 'Book Details | Athenaeum';
-      } finally {
+      })
+      .finally(() => {
         if (!controller.signal.aborted) {
           setLoading(false);
         }
-      }
-    }
-
-    loadBook();
+      });
 
     return () => controller.abort();
   }, [id, retryTick]);

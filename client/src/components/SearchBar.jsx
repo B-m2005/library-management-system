@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 /**
  * Debounced search input that calls `onSearch` after `delay` ms of inactivity.
  */
-export default function SearchBar({ value = '', onSearch, delay = 300 }) {
+export default function SearchBar({ value = '', onSearch, delay = 400 }) {
   const inputId = useId();
   const [query, setQuery] = useState(value);
   const onSearchRef = useRef(onSearch);

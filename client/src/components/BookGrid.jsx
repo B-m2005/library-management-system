@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { API_URL } from '../config.js';
+import axios from 'axios';
 import BookCard from './BookCard.jsx';
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 const SKELETON_ITEMS = Array.from({ length: 8 }, (_, index) => index);
 
 function sortBooks(books, sortBy) {
@@ -57,45 +58,40 @@ export default function BookGrid({
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
+    setError(null);
 
-    async function loadBooks() {
-      setLoading(true);
-      setError(null);
+    const params = { limit: 100 };
+    if (genreId) {
+      params.genreId = genreId;
+    }
+    if (search.trim()) {
+      params.search = search.trim();
+    }
 
-      try {
-        const params = new URLSearchParams();
-        if (genreId) {
-          params.set('genreId', String(genreId));
-        }
-        if (search.trim()) {
-          params.set('search', search.trim());
-        }
-        params.set('limit', '100');
-
-        const queryString = params.toString();
-        const url = `${API_URL}/books${queryString ? `?${queryString}` : ''}`;
-
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) {
-          throw new Error(`Request failed with status ${response.status}`);
-        }
-
-        const payload = await response.json();
+    axios
+      .get(`${API_URL}/books`, {
+        params,
+        signal: controller.signal,
+      })
+      .then((res) => {
+        const payload = res.data;
         const items = Array.isArray(payload) ? payload : (payload?.books ?? payload?.data ?? []);
         setBooks(items);
-      } catch (err) {
-        if (err.name === 'AbortError') {
+      })
+      .catch((err) => {
+        if (axios.isCancel(err) || err.name === 'AbortError' || err.name === 'CanceledError') {
           return;
         }
-        setError(err.message || 'Could not reach the library catalog service.');
-      } finally {
+        setError(
+          err.response?.data?.message || err.message || 'Could not load books right now.',
+        );
+      })
+      .finally(() => {
         if (!controller.signal.aborted) {
           setLoading(false);
         }
-      }
-    }
-
-    loadBooks();
+      });
 
     return () => controller.abort();
   }, [genreId, search, retryTick]);

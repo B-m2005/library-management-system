@@ -1,9 +1,22 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import axios from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.jsx';
 import SearchBar from '../components/SearchBar.jsx';
+
+vi.mock('axios', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: vi.fn(),
+      isCancel: actual.default.isCancel,
+    },
+  };
+});
 
 const SAMPLE_GENRES = [
   { id: 1, name: 'Fantasy', slug: 'fantasy' },
@@ -39,12 +52,10 @@ const SAMPLE_BOOKS = [
   },
 ];
 
-function createJsonResponse(body, status = 200) {
-  return Promise.resolve({
-    ok: status >= 200 && status < 300,
-    status,
-    json: () => Promise.resolve(body),
-  });
+function createAxiosError(status, message) {
+  const err = new Error(message);
+  err.response = { status, data: { message } };
+  return err;
 }
 
 describe('SearchBar', () => {
@@ -56,18 +67,18 @@ describe('SearchBar', () => {
     vi.useRealTimers();
   });
 
-  it('debounces rapid typing before calling onSearch', () => {
+  it('debounces rapid typing for 400ms before calling onSearch', () => {
     const onSearch = vi.fn();
-    render(<SearchBar onSearch={onSearch} delay={300} />);
+    render(<SearchBar onSearch={onSearch} />);
 
     const input = screen.getByLabelText(/search catalog/i);
 
     fireEvent.change(input, { target: { value: 'D' } });
-    act(() => vi.advanceTimersByTime(150));
+    act(() => vi.advanceTimersByTime(200));
     expect(onSearch).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: 'Dune' } });
-    act(() => vi.advanceTimersByTime(299));
+    act(() => vi.advanceTimersByTime(399));
     expect(onSearch).not.toHaveBeenCalled();
 
     act(() => vi.advanceTimersByTime(1));
@@ -77,7 +88,7 @@ describe('SearchBar', () => {
 
   it('cancels pending debounce timeout on unmount', () => {
     const onSearch = vi.fn();
-    const { unmount } = render(<SearchBar onSearch={onSearch} delay={300} />);
+    const { unmount } = render(<SearchBar onSearch={onSearch} />);
 
     const input = screen.getByLabelText(/search catalog/i);
     fireEvent.change(input, { target: { value: 'Hobbit' } });
@@ -90,11 +101,10 @@ describe('SearchBar', () => {
 
 describe('Library catalog app', () => {
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
+    axios.get.mockReset();
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -104,14 +114,14 @@ describe('Library catalog app', () => {
       resolveBooks = resolve;
     });
 
-    fetch.mockImplementation((url) => {
+    axios.get.mockImplementation((url) => {
       if (url.includes('/genres')) {
-        return createJsonResponse(SAMPLE_GENRES);
+        return Promise.resolve({ data: SAMPLE_GENRES });
       }
       if (url.includes('/books')) {
         return pendingBooks;
       }
-      return createJsonResponse({}, 404);
+      return Promise.reject(createAxiosError(404, 'Not found'));
     });
 
     render(
@@ -122,11 +132,7 @@ describe('Library catalog app', () => {
 
     expect(screen.getByLabelText(/loading catalog books/i)).toHaveAttribute('aria-busy', 'true');
 
-    resolveBooks({
-      ok: true,
-      status: 200,
-      json: () => Promise.resolve(SAMPLE_BOOKS),
-    });
+    resolveBooks({ data: SAMPLE_BOOKS });
 
     expect(await screen.findByRole('heading', { name: 'The Hobbit' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Dune' })).toBeInTheDocument();
@@ -134,20 +140,20 @@ describe('Library catalog app', () => {
     expect(screen.getByText('Checked out')).toBeInTheDocument();
   });
 
-  it('filters by genre and sorts by title and author', async () => {
+  it('filters by genre via GenreFilter and sorts by title and author', async () => {
     const user = userEvent.setup();
 
-    fetch.mockImplementation((url) => {
+    axios.get.mockImplementation((url, config) => {
       if (url.includes('/genres')) {
-        return createJsonResponse(SAMPLE_GENRES);
+        return Promise.resolve({ data: SAMPLE_GENRES });
       }
-      if (url.includes('/books') && url.includes('genreId=2')) {
-        return createJsonResponse([SAMPLE_BOOKS[1]]);
+      if (url.includes('/books') && config?.params?.genreId === '2') {
+        return Promise.resolve({ data: [SAMPLE_BOOKS[1]] });
       }
       if (url.includes('/books')) {
-        return createJsonResponse(SAMPLE_BOOKS);
+        return Promise.resolve({ data: SAMPLE_BOOKS });
       }
-      return createJsonResponse({}, 404);
+      return Promise.reject(createAxiosError(404, 'Not found'));
     });
 
     render(
@@ -158,7 +164,6 @@ describe('Library catalog app', () => {
 
     await screen.findByRole('heading', { name: 'The Hobbit' });
 
-    // Sort by title A-Z puts Dune before The Hobbit
     const sortSelect = screen.getByLabelText(/sort by/i);
     await user.selectOptions(sortSelect, 'title-asc');
 
@@ -167,21 +172,21 @@ describe('Library catalog app', () => {
       .map((el) => el.textContent);
     expect(headingsAfterTitleSort).toEqual(['Dune', 'The Hobbit']);
 
-    // Sort by author Z-A puts J.R.R. Tolkien (The Hobbit) before Frank Herbert (Dune)
     await user.selectOptions(sortSelect, 'author-desc');
     const headingsAfterAuthorSort = screen
       .getAllByRole('heading', { level: 2 })
       .map((el) => el.textContent);
     expect(headingsAfterAuthorSort).toEqual(['The Hobbit', 'Dune']);
 
-    // Filter by genreId=2
     const genreSelect = screen.getByLabelText(/genre/i);
     await user.selectOptions(genreSelect, '2');
 
     await waitFor(() => {
-      expect(fetch).toHaveBeenCalledWith(
-        expect.stringContaining('genreId=2'),
-        expect.any(Object),
+      expect(axios.get).toHaveBeenCalledWith(
+        expect.stringContaining('/books'),
+        expect.objectContaining({
+          params: expect.objectContaining({ genreId: '2' }),
+        }),
       );
     });
     expect(screen.queryByRole('heading', { name: 'The Hobbit' })).not.toBeInTheDocument();
@@ -191,14 +196,14 @@ describe('Library catalog app', () => {
   it('shows empty state and resets filters when no books match', async () => {
     const user = userEvent.setup();
 
-    fetch.mockImplementation((url) => {
+    axios.get.mockImplementation((url, config) => {
       if (url.includes('/genres')) {
-        return createJsonResponse(SAMPLE_GENRES);
+        return Promise.resolve({ data: SAMPLE_GENRES });
       }
-      if (url.includes('genreId=1')) {
-        return createJsonResponse([]);
+      if (config?.params?.genreId === '1') {
+        return Promise.resolve({ data: [] });
       }
-      return createJsonResponse(SAMPLE_BOOKS);
+      return Promise.resolve({ data: SAMPLE_BOOKS });
     });
 
     render(
@@ -220,15 +225,15 @@ describe('Library catalog app', () => {
     const user = userEvent.setup();
     let bookCalls = 0;
 
-    fetch.mockImplementation((url) => {
+    axios.get.mockImplementation((url) => {
       if (url.includes('/genres')) {
-        return createJsonResponse(SAMPLE_GENRES);
+        return Promise.resolve({ data: SAMPLE_GENRES });
       }
       bookCalls += 1;
       if (bookCalls === 1) {
-        return createJsonResponse({ message: 'Server error' }, 500);
+        return Promise.reject(createAxiosError(500, 'Server error'));
       }
-      return createJsonResponse(SAMPLE_BOOKS);
+      return Promise.resolve({ data: SAMPLE_BOOKS });
     });
 
     render(
@@ -246,14 +251,14 @@ describe('Library catalog app', () => {
   it('triggers debounced GET /books search request from SearchBar inside HomePage', async () => {
     const user = userEvent.setup();
 
-    fetch.mockImplementation((url) => {
+    axios.get.mockImplementation((url, config) => {
       if (url.includes('/genres')) {
-        return createJsonResponse(SAMPLE_GENRES);
+        return Promise.resolve({ data: SAMPLE_GENRES });
       }
-      if (url.includes('search=Tolkien')) {
-        return createJsonResponse([SAMPLE_BOOKS[0]]);
+      if (config?.params?.search === 'Tolkien') {
+        return Promise.resolve({ data: [SAMPLE_BOOKS[0]] });
       }
-      return createJsonResponse(SAMPLE_BOOKS);
+      return Promise.resolve({ data: SAMPLE_BOOKS });
     });
 
     render(
@@ -269,9 +274,11 @@ describe('Library catalog app', () => {
 
     await waitFor(
       () => {
-        expect(fetch).toHaveBeenCalledWith(
-          expect.stringContaining('search=Tolkien'),
-          expect.any(Object),
+        expect(axios.get).toHaveBeenCalledWith(
+          expect.stringContaining('/books'),
+          expect.objectContaining({
+            params: expect.objectContaining({ search: 'Tolkien' }),
+          }),
         );
       },
       { timeout: 1500 },
@@ -284,11 +291,11 @@ describe('Library catalog app', () => {
   });
 
   it('navigates to /books/:id and renders full BookDetail information', async () => {
-    fetch.mockImplementation((url) => {
+    axios.get.mockImplementation((url) => {
       if (url.includes('/books/10')) {
-        return createJsonResponse(SAMPLE_BOOKS[0]);
+        return Promise.resolve({ data: SAMPLE_BOOKS[0] });
       }
-      return createJsonResponse({}, 404);
+      return Promise.reject(createAxiosError(404, 'Not found'));
     });
 
     render(
@@ -306,7 +313,7 @@ describe('Library catalog app', () => {
   });
 
   it('renders 404 state gracefully on BookDetail when book does not exist', async () => {
-    fetch.mockImplementation(() => createJsonResponse({ message: 'Not found' }, 404));
+    axios.get.mockImplementation(() => Promise.reject(createAxiosError(404, 'Not found')));
 
     render(
       <MemoryRouter initialEntries={['/books/999']}>

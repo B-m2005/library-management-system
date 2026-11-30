@@ -1,46 +1,20 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { API_URL } from '../config.js';
 import BookGrid from '../components/BookGrid.jsx';
+import GenreFilter from '../components/GenreFilter.jsx';
 import SearchBar from '../components/SearchBar.jsx';
 
 /**
  * Patron-facing catalog landing page holding shared search, genre, and sort state.
  */
 export default function HomePage() {
-  const genreSelectId = useId();
   const sortSelectId = useId();
 
   const [search, setSearch] = useState('');
   const [genreId, setGenreId] = useState('');
   const [sortBy, setSortBy] = useState('default');
-  const [genres, setGenres] = useState([]);
 
   useEffect(() => {
     document.title = 'Library Catalog | Athenaeum';
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    async function loadGenres() {
-      try {
-        const response = await fetch(`${API_URL}/genres`, { signal: controller.signal });
-        if (!response.ok) {
-          return;
-        }
-        const payload = await response.json();
-        const items = Array.isArray(payload) ? payload : (payload?.genres ?? payload?.data ?? []);
-        setGenres(items);
-      } catch (err) {
-        if (err.name !== 'AbortError') {
-          setGenres([]);
-        }
-      }
-    }
-
-    loadGenres();
-
-    return () => controller.abort();
   }, []);
 
   const handleSearch = useCallback((value) => {
@@ -74,25 +48,7 @@ export default function HomePage() {
         >
           <SearchBar value={search} onSearch={handleSearch} />
 
-          <div className="select-field">
-            <label htmlFor={genreSelectId} className="field-label">
-              Genre
-            </label>
-            <select
-              id={genreSelectId}
-              name="genreId"
-              className="select-control"
-              value={genreId}
-              onChange={(event) => setGenreId(event.target.value)}
-            >
-              <option value="">All genres</option>
-              {genres.map((genre) => (
-                <option key={genre.id} value={String(genre.id)}>
-                  {genre.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <GenreFilter value={genreId} onChange={setGenreId} />
 
           <div className="select-field">
             <label htmlFor={sortSelectId} className="field-label">
