@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import axios from 'axios';
 import { getCoverTheme } from '../config.js';
+import { useReadingList } from '../context/ReadingListContext.jsx';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
@@ -16,6 +17,7 @@ export default function BookDetail() {
   const [isNotFound, setIsNotFound] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  const { addBook, removeBook, isInReadingList } = useReadingList();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -169,6 +171,22 @@ export default function BookDetail() {
 
           <h1 className="book-detail__title">{book.title}</h1>
           <p className="book-detail__author">by {book.author}</p>
+
+          <div className="book-detail__actions">
+            <button
+              type="button"
+              className={`btn ${isInReadingList(book.id) ? 'btn--secondary' : 'btn--primary'}`}
+              aria-pressed={isInReadingList(book.id)}
+              onClick={() =>
+                isInReadingList(book.id) ? removeBook(book.id) : addBook(book)
+              }
+            >
+              {isInReadingList(book.id) ? 'Remove from reading list' : 'Add to reading list'}
+            </button>
+            <Link to="/reading-list" className="btn btn--ghost">
+              View reading list
+            </Link>
+          </div>
 
           <section className="book-detail__synopsis" aria-labelledby="synopsis-heading">
             <h2 id="synopsis-heading" className="book-detail__section-heading">
