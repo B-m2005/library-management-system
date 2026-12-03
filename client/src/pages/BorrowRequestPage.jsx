@@ -1,9 +1,9 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext.jsx';
+import axios from 'axios';
+import { API_URL } from '../config.js';
+import { TOKEN_STORAGE_KEY, useAuth } from '../context/AuthContext.jsx';
 import { useReadingList } from '../context/ReadingListContext.jsx';
-
-const BORROW_REQUESTS_KEY = 'borrowRequests';
 
 function getTodayDateString() {
   const now = new Date();
@@ -11,6 +11,13 @@ function getTodayDateString() {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function formatDate(value) {
+  if (!value) return '—';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return String(value);
+  return parsed.toLocaleDateString();
 }
 
 /**
@@ -25,16 +32,36 @@ export default function BorrowRequestPage() {
 
   const [pickupDate, setPickupDate] = useState(getTodayDateString);
   const [notes, setNotes] = useState('');
-  const [submittedRequest, setSubmittedRequest] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedSummary, setSubmittedSummary] = useState(null);
+  const [myRequests, setMyRequests] = useState([]);
   const [error, setError] = useState('');
+
+  const token = auth?.token || localStorage.getItem(TOKEN_STORAGE_KEY);
+
+  const loadMyRequests = useCallback(async () => {
+    if (!token) return;
+    try {
+      const response = await axios.get(`${API_URL}/borrow-requests/my`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (Array.isArray(response?.data)) {
+        setMyRequests(response.data);
+      }
+    } catch {
+      // Ignore if backend is unavailable in isolated unit tests.
+    }
+  }, [token]);
 
   useEffect(() => {
     document.title = 'Submit Borrow Request | Athenaeum';
-  }, []);
+    loadMyRequests();
+  }, [loadMyRequests]);
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     setError('');
+    setSubmittedSummary(null);
 
     if (items.length === 0) {
       setError('Add at least one book to your reading list before submitting a request.');
@@ -46,32 +73,42 @@ export default function BorrowRequestPage() {
       return;
     }
 
-    const record = {
-      id: Date.now(),
-      patronEmail: auth?.user?.email || 'Patron',
-      pickupDate,
-      notes: notes.trim(),
-      books: items.map((book) => ({
-        id: book.id,
-        title: book.title,
-        author: book.author,
-      })),
-      createdAt: new Date().toISOString(),
-    };
-
+    setSubmitting(true);
     try {
-      const existing = JSON.parse(localStorage.getItem(BORROW_REQUESTS_KEY) || '[]');
-      localStorage.setItem(
-        BORROW_REQUESTS_KEY,
-        JSON.stringify([record, ...(Array.isArray(existing) ? existing : [])]),
+      const response = await axios.post(
+        `${API_URL}/borrow-requests`,
+        {
+          bookIds: items.map((book) => Number(book.id)),
+          pickupDate: new Date(`${pickupDate}T09:00:00`).toISOString(),
+          notes: notes.trim() || undefined,
+        },
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        },
       );
-    } catch {
-      // Ignore storage quota errors in restricted environments.
-    }
 
-    setSubmittedRequest(record);
-    setNotes('');
-    clearList();
+      const created = Array.isArray(response?.data)
+        ? response.data
+        : response?.data
+          ? [response.data]
+          : [];
+
+      setSubmittedSummary({
+        pickupDate,
+        count: created.length || items.length,
+      });
+      setNotes('');
+      clearList();
+      if (created.length > 0) {
+        setMyRequests((prev) => [...created, ...prev]);
+      }
+    } catch (err) {
+      const msg =
+        err.response?.data?.message || err.message || 'Unable to submit borrow request.';
+      setError(Array.isArray(msg) ? msg.join(', ') : msg);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -89,11 +126,11 @@ export default function BorrowRequestPage() {
           Confirm pickup details for the books in your reading list.
         </p>
 
-        {submittedRequest && (
+        {submittedSummary && (
           <div className="status-banner status-banner--success" role="status">
             <strong>Borrow request submitted!</strong> Scheduled pickup for{' '}
-            {submittedRequest.pickupDate} ({submittedRequest.books.length}{' '}
-            {submittedRequest.books.length === 1 ? 'book' : 'books'}).
+            {submittedSummary.pickupDate} ({submittedSummary.count}{' '}
+            {submittedSummary.count === 1 ? 'book' : 'books'}).
           </div>
         )}
 
@@ -149,12 +186,12 @@ export default function BorrowRequestPage() {
               />
             </div>
 
-            <button type="submit" className="btn btn--primary">
-              Confirm borrow request
+            <button type="submit" className="btn btn--primary" disabled={submitting}>
+              {submitting ? 'Submitting...' : 'Confirm borrow request'}
             </button>
           </form>
         ) : (
-          !submittedRequest && (
+          !submittedSummary && (
             <div className="state-panel state-panel--empty">
               <p>Your reading list has no books to borrow right now.</p>
               <Link to="/" className="btn btn--primary">
@@ -164,6 +201,35 @@ export default function BorrowRequestPage() {
           )
         )}
       </section>
+
+      {myRequests.length > 0 && (
+        <section className="bookings-panel" aria-labelledby="my-borrow-requests-heading">
+          <h2 id="my-borrow-requests-heading" className="form-card__section-title">
+            Your borrow requests ({myRequests.length})
+          </h2>
+          <ul className="bookings-list" role="list">
+            {myRequests.map((reqItem) => (
+              <li key={reqItem.id} className="booking-item">
+                <div>
+                  <p className="booking-item__space">
+                    {reqItem.book?.title || `Book #${reqItem.bookId}`}
+                  </p>
+                  <p className="booking-item__time">
+                    Status: <strong>{reqItem.status}</strong>
+                    {reqItem.dueDate ? ` · Due ${formatDate(reqItem.dueDate)}` : ''}
+                    {reqItem.fineAmount > 0
+                      ? ` · Fine: $${Number(reqItem.fineAmount).toFixed(2)}`
+                      : ''}
+                  </p>
+                </div>
+                <span className={`status-pill status-pill--${String(reqItem.status).toLowerCase()}`}>
+                  {reqItem.status}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

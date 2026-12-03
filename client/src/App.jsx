@@ -3,6 +3,8 @@ import Navbar from './components/Navbar.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { ReadingListProvider } from './context/ReadingListContext.jsx';
+import AdminBookingsPage from './pages/AdminBookingsPage.jsx';
+import AdminBorrowRequestsPage from './pages/AdminBorrowRequestsPage.jsx';
 import BookDetail from './pages/BookDetail.jsx';
 import BorrowRequestPage from './pages/BorrowRequestPage.jsx';
 import HomePage from './pages/HomePage.jsx';
@@ -42,6 +44,22 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <SpaceBookingPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/borrow-requests"
+                element={
+                  <ProtectedRoute allowedRoles={['LIBRARIAN']}>
+                    <AdminBorrowRequestsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/bookings"
+                element={
+                  <ProtectedRoute allowedRoles={['LIBRARIAN']}>
+                    <AdminBookingsPage />
                   </ProtectedRoute>
                 }
               />

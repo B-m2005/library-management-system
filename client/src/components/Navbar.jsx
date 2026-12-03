@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useReadingList } from '../context/ReadingListContext.jsx';
 
 /**
- * Primary navigation bar displaying live reading list count and auth status.
+ * Primary navigation bar displaying live reading list count, librarian links, and auth status.
  */
 export default function Navbar() {
   const navigate = useNavigate();
@@ -11,6 +11,7 @@ export default function Navbar() {
   const { count, detachAccountList } = useReadingList();
 
   const isAuthenticated = Boolean(auth?.token || localStorage.getItem('token'));
+  const isLibrarian = auth?.user?.role === 'LIBRARIAN';
 
   function handleLogout() {
     auth?.logout();
@@ -54,6 +55,17 @@ export default function Navbar() {
               {count}
             </span>
           </NavLink>
+
+          {isLibrarian && (
+            <>
+              <NavLink to="/admin/borrow-requests" className="site-nav__link">
+                Manage Borrows
+              </NavLink>
+              <NavLink to="/admin/bookings" className="site-nav__link">
+                Manage Bookings
+              </NavLink>
+            </>
+          )}
 
           {isAuthenticated ? (
             <div className="site-nav__auth">
