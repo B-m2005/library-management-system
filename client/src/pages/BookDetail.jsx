@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import axios from 'axios';
+import BookReviews from '../components/BookReviews.jsx';
 import { getCoverTheme } from '../config.js';
 import { useReadingList } from '../context/ReadingListContext.jsx';
 
@@ -17,7 +18,12 @@ export default function BookDetail() {
   const [isNotFound, setIsNotFound] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  const [ratingStats, setRatingStats] = useState(null);
   const { addBook, removeBook, isInReadingList } = useReadingList();
+
+  const handleStatsChange = useCallback((stats) => {
+    setRatingStats(stats);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -30,6 +36,10 @@ export default function BookDetail() {
       .get(`${API_URL}/books/${id}`, { signal: controller.signal })
       .then((res) => {
         setBook(res.data);
+        setRatingStats({
+          averageRating: res.data.averageRating ?? null,
+          reviewCount: res.data.reviewCount ?? 0,
+        });
         document.title = `${res.data.title} | Athenaeum`;
       })
       .catch((err) => {
@@ -167,6 +177,15 @@ export default function BookDetail() {
                 ? `${availableCopies} of ${totalCopies} ${totalCopies === 1 ? 'copy' : 'copies'} available`
                 : `Checked out (0 of ${totalCopies} available)`}
             </span>
+            {(ratingStats?.reviewCount ?? book.reviewCount ?? 0) > 0 &&
+              (ratingStats?.averageRating ?? book.averageRating) !== null && (
+                <span className="rating-badge">
+                  <span aria-hidden="true">★</span>{' '}
+                  {Number(ratingStats?.averageRating ?? book.averageRating).toFixed(1)} (
+                  {ratingStats?.reviewCount ?? book.reviewCount}{' '}
+                  {(ratingStats?.reviewCount ?? book.reviewCount) === 1 ? 'review' : 'reviews'})
+                </span>
+              )}
           </div>
 
           <h1 className="book-detail__title">{book.title}</h1>
@@ -228,6 +247,14 @@ export default function BookDetail() {
           </section>
         </div>
       </article>
+
+      <BookReviews
+        bookId={book.id}
+        initialReviews={book.reviews}
+        initialAverageRating={book.averageRating ?? null}
+        initialReviewCount={book.reviewCount ?? 0}
+        onStatsChange={handleStatsChange}
+      />
     </div>
   );
 }

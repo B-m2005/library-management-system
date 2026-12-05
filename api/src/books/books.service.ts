@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { PUBLIC_REVIEW_USER_SELECT } from '../reviews/reviews.service.js';
 import { CreateBookDto } from './dto/create-book.dto.js';
 import { UpdateBookDto } from './dto/update-book.dto.js';
 
@@ -74,7 +75,7 @@ export class BooksService {
     const skip = (page - 1) * limit;
     const take = limit;
 
-    return this.prisma.book.findMany({
+    const books = await this.prisma.book.findMany({
       where,
       skip,
       take,
@@ -82,6 +83,38 @@ export class BooksService {
         genre: true,
       },
     });
+
+    if (books.length === 0) {
+      return [];
+    }
+
+    const aggregates = await this.prisma.review.groupBy({
+      by: ['bookId'],
+      where: {
+        bookId: { in: books.map((book) => book.id) },
+      },
+      _avg: { rating: true },
+      _count: { rating: true },
+    });
+
+    const statsByBookId = new Map(
+      aggregates.map((item) => [
+        item.bookId,
+        {
+          averageRating:
+            item._avg.rating !== null
+              ? Math.round(item._avg.rating * 10) / 10
+              : null,
+          reviewCount: item._count.rating,
+        },
+      ]),
+    );
+
+    return books.map((book) => ({
+      ...book,
+      averageRating: statsByBookId.get(book.id)?.averageRating ?? null,
+      reviewCount: statsByBookId.get(book.id)?.reviewCount ?? 0,
+    }));
   }
 
   async findOne(id: number) {
@@ -89,6 +122,14 @@ export class BooksService {
       where: { id },
       include: {
         genre: true,
+        reviews: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            user: {
+              select: PUBLIC_REVIEW_USER_SELECT,
+            },
+          },
+        },
       },
     });
 
@@ -96,7 +137,21 @@ export class BooksService {
       throw new NotFoundException(`Book with ID ${id} not found`);
     }
 
-    return book;
+    const reviewCount = book.reviews.length;
+    const averageRating =
+      reviewCount > 0
+        ? Math.round(
+            (book.reviews.reduce((sum, review) => sum + review.rating, 0) /
+              reviewCount) *
+              10,
+          ) / 10
+        : null;
+
+    return {
+      ...book,
+      averageRating,
+      reviewCount,
+    };
   }
 
   async update(id: number, updateBookDto: UpdateBookDto) {

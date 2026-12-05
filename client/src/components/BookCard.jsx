@@ -64,6 +64,14 @@ export default function BookCard({ book }) {
       <footer className="book-card__footer">
         <div className="book-card__meta">
           {genreName && <span className="genre-badge">{genreName}</span>}
+          {book.reviewCount > 0 && book.averageRating !== null && book.averageRating !== undefined && (
+            <span
+              className="rating-badge"
+              aria-label={`Rated ${Number(book.averageRating).toFixed(1)} out of 5 from ${book.reviewCount} ${book.reviewCount === 1 ? 'review' : 'reviews'}`}
+            >
+              <span aria-hidden="true">★</span> {Number(book.averageRating).toFixed(1)} ({book.reviewCount})
+            </span>
+          )}
           <span
             className={`availability-badge ${
               isAvailable ? 'availability-badge--available' : 'availability-badge--unavailable'
